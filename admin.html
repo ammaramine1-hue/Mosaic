@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Administration — MOSAIC</title>
+<style>
+:root{--gold:#C9A227;--green:#0B4F4A;--cream:#FAF8F5;--line:#e5e5e5;--muted:#666}
+*{box-sizing:border-box}
+body{margin:0;background:var(--cream);color:#1A1A1A;font-family:Georgia,'Times New Roman',serif;line-height:1.5}
+.wrap{max-width:720px;margin:0 auto;padding:1.5rem 1rem 6rem}
+h1{font-size:1.6rem;margin:0}h2{font-size:1.2rem;color:var(--green);margin:2rem 0 .75rem}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:1.25rem;margin-bottom:1rem}
+label{display:block;font-size:.85rem;color:var(--muted);margin:.8rem 0 .25rem}
+input,textarea{width:100%;padding:.6rem .8rem;border:1px solid #ccc;border-radius:4px;font:inherit;background:#fff;color:#1A1A1A}
+textarea{min-height:4.5rem}
+input[type=checkbox]{width:1.15rem;height:1.15rem;accent-color:var(--green);margin:0}
+.ck{display:flex;align-items:center;gap:.6rem;margin:.4rem 0;color:#1A1A1A;font-size:1rem}
+button{font:inherit;cursor:pointer}
+.btn{background:var(--gold);color:#1A1A1A;border:0;padding:.85rem 1.4rem;letter-spacing:.05em;border-radius:2px}
+.btn.green{background:var(--green);color:#fff}.btn:disabled{opacity:.5}
+.sm{background:none;border:1px solid #ccc;border-radius:4px;padding:.4rem .8rem;font-size:.85rem;color:#1A1A1A;margin-right:.4rem}
+.sm.red{color:#c0392b;border-color:#c0392b}
+.row{display:flex;gap:1rem;align-items:flex-start}
+.thumb{width:84px;height:84px;object-fit:cover;border-radius:50%;background:#eee;flex:none}
+.thumb.sq{width:120px;height:auto;border-radius:4px}
+.msg{margin:1rem 0;padding:.8rem 1rem;border-radius:6px;font-size:.95rem}
+.err{background:#fdecea;color:#a12a1c}.ok{background:#e7f4ee;color:#0b5a3a}.info{background:#f3efe4;color:#5a4a12}
+pre{background:#1A1A1A;color:#f3efe8;padding:1rem;border-radius:6px;overflow-x:auto;white-space:pre-wrap;word-break:break-all;font-size:.85rem}
+.bar{position:sticky;bottom:0;background:rgba(250,248,245,.96);border-top:1px solid var(--line);padding:.8rem 1rem;display:flex;gap:1rem;align-items:center;justify-content:center}
+.hid{opacity:.6}.tag{color:#c0392b;font-size:.85rem;font-weight:bold}
+small{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+/* ===== RÉGLAGES DE LA PAGE ADMIN (voir les instructions de configuration) ===== */
+const ADMIN={user:'',salt:'',hash:'',iter:150000,repo:'',branch:'main'};
+/* ============================================================================ */
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+async function kdf(pw,saltHex,iter){const salt=new Uint8Array(saltHex.match(/../g).map(h=>parseInt(h,16)));const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:iter,hash:'SHA-256'},k,256))}
+const ss={get:k=>{try{return sessionStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{sessionStorage.setItem(k,v)}catch(e){}},del:k=>{try{sessionStorage.removeItem(k)}catch(e){}}};
+const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+
+const SECS=[['catalogue','Notre catalogue'],['monthly','Collections mensuelles'],['custom','Boîte custom'],['pastries','Choisissez vos pâtisseries'],['features','Ingrédients premium, frais tous les jours…'],['about','Notre histoire'],['order','Contact']];
+const DEF={
+catText:'Mariage, fiançailles, henné, anniversaire, baptême, baby shower, fête de famille, réception ou événement professionnel… Quelle que soit l’occasion, nous réalisons des commandes personnalisées de pâtisseries orientales, adaptées à vos envies et à vos besoins.\nContactez-nous pour composer un assortiment gourmand qui fera de votre événement un moment encore plus spécial !',
+names:['Sablé','Zouza','Croissant','Kaak Louz','Bjawia','Twajen Louz','Citronna','Baklawa','Samsa','Kaaber Louz','Kaak Ambre','Kaak Warka','Och Bolbol','Bachkoutou','Makroudh'],
+custom:[{id:'custom-20',name:'Boîte Custom - 20',price:30,d:'Construisez votre boîte parfaite. Choisissez parmi notre collection de 20 pâtisseries délicieuses.',f:['Choisissez vos favorites','20 sélections uniques','Sélection personnalisée','Parfait pour partager']},{id:'custom-30',name:'Boîte Custom - 30',price:45,d:'Une liberté totale. Trente pâtisseries de votre choix pour les rassemblements, les cadeaux ou la gourmandise.',f:['Personnalisation complète','30 pâtisseries au total','Idéal pour les événements','Boîte premium incluse']}],
+contact:{email:'hello@mosaicpastry.com',phone:'+33 7 67 23 51 88',insta:'https://www.instagram.com/mosaic_patisseriefine'}};
+
+let S={cfg:null,repo:'',branch:'main',tok:'',pics:{},saving:false};
+const app=$('#app');
+const get=(o,p)=>p.split('.').reduce((a,k)=>a==null?a:a[k],o);
+const set=(o,p,v)=>{const ks=p.split('.');let a=o;ks.slice(0,-1).forEach(k=>a=a[k]);a[ks[ks.length-1]]=v};
+const msg=(t,c='info')=>`<div class="msg ${c}">${t}</div>`;
+
+/* ---------- Écran 1 : création de l'identifiant (première utilisation) ---------- */
+function screenSetup(note=''){
+app.innerHTML=`<h1>Créer l’accès administrateur</h1>
+<p>Choisis ton identifiant et ton mot de passe. Ils ne sont envoyés nulle part : cette page en calcule une empreinte, que tu colles ensuite dans le fichier <b>admin.html</b>.</p>${note}
+<div class="card"><label>Identifiant</label><input id="su" autocomplete="username">
+<label>Mot de passe (12 caractères minimum)</label><input id="sp" type="password" autocomplete="new-password">
+<label>Répète le mot de passe</label><input id="sp2" type="password" autocomplete="new-password">
+<label>Dépôt GitHub (ex. moncompte/mosaic-patisserie)</label><input id="sr" placeholder="moncompte/nom-du-depot">
+<p><button class="btn" id="sgo">Générer mon accès</button></p></div><div id="sout"></div>`;
+$('#sgo').onclick=async()=>{
+const u=$('#su').value.trim(),p=$('#sp').value,p2=$('#sp2').value,r=$('#sr').value.trim();
+if(!u||p.length<12)return $('#sout').innerHTML=msg('Identifiant obligatoire et mot de passe de 12 caractères minimum.','err');
+if(p!==p2)return $('#sout').innerHTML=msg('Les deux mots de passe sont différents.','err');
+if(!/^[\w.-]+\/[\w.-]+$/.test(r))return $('#sout').innerHTML=msg('Le dépôt doit ressembler à « moncompte/nom-du-depot ».','err');
+const salt=hex(crypto.getRandomValues(new Uint8Array(16))),h=await kdf(p,salt,ADMIN.iter);
+$('#sout').innerHTML=msg('Copie ces lignes puis remplace la ligne <code>const ADMIN=…</code> au début de <b>admin.html</b> sur GitHub (icône crayon), et enregistre (« Commit changes »). Attends 1 à 2 minutes, puis recharge cette page.','ok')+`<pre>const ADMIN={user:${JSON.stringify(u)},salt:'${salt}',hash:'${h}',iter:${ADMIN.iter},repo:${JSON.stringify(r)},branch:'main'};</pre>`}}
+
+/* ---------- Écran 2 : connexion ---------- */
+function screenLogin(note=''){
+app.innerHTML=`<h1>Administration MOSAIC</h1>${note}<div class="card"><label>Identifiant</label><input id="lu" autocomplete="username"><label>Mot de passe</label><input id="lp" type="password" autocomplete="current-password"><p><button class="btn" id="lgo">Se connecter</button></p><div id="lout"></div></div>`;
+const go=async()=>{
+const until=+ss.get('lock')||0;if(Date.now()<until)return $('#lout').innerHTML=msg('Trop d’essais. Patiente une minute.','err');
+const u=$('#lu').value.trim(),p=$('#lp').value;let ok=false;
+try{ok=u.toLowerCase()===ADMIN.user.toLowerCase()&&await kdf(p,ADMIN.salt,ADMIN.iter)===ADMIN.hash}catch(e){return $('#lout').innerHTML=msg('Ton navigateur ne permet pas la vérification (page non sécurisée ?).','err')}
+if(!ok){const n=(+ss.get('fails')||0)+1;ss.set('fails',n);if(n>=5){ss.set('lock',Date.now()+60000);ss.set('fails',0)}await new Promise(r=>setTimeout(r,800));return $('#lout').innerHTML=msg('Identifiant ou mot de passe incorrect.','err')}
+ss.set('fails',0);ss.set('auth','1');screenConnect()};
+$('#lgo').onclick=go;$('#lp').onkeydown=e=>{if(e.key==='Enter')go()}}
+
+/* ---------- Écran 3 : connexion à GitHub ---------- */
+function screenConnect(note=''){
+app.innerHTML=`<h1>Connexion à ton site</h1>${note}<div class="card"><p>Pour enregistrer les modifications, cette page a besoin d’un <b>jeton GitHub</b> (une clé personnelle qui l’autorise à modifier uniquement ce dépôt). Il reste dans ton navigateur et disparaît quand tu fermes l’onglet.</p>
+<label>Dépôt</label><input id="cr" value="${esc(ADMIN.repo||ls.get('mrepo')||'')}" placeholder="moncompte/nom-du-depot">
+<label>Jeton GitHub</label><input id="ct" type="password" value="${esc(ss.get('mtok')||'')}" autocomplete="off" placeholder="github_pat_…">
+<p><small>Création du jeton : GitHub → Settings → Developer settings → Fine-grained tokens → « Generate new token » → ne donne accès qu’à ce dépôt, permission « Contents : Read and write ».</small></p>
+<p><button class="btn green" id="cgo">Charger mon site</button> <button class="sm" id="cout">Se déconnecter</button></p><div id="cmsg"></div></div>`;
+$('#cout').onclick=logout;
+$('#cgo').onclick=async()=>{S.repo=$('#cr').value.trim();S.tok=$('#ct').value.trim();S.branch=ADMIN.branch||'main';
+if(!/^[\w.-]+\/[\w.-]+$/.test(S.repo)||!S.tok)return $('#cmsg').innerHTML=msg('Renseigne le dépôt et le jeton.','err');
+$('#cmsg').innerHTML=msg('Chargement…');
+try{const src=await fetchSrc();ls.set('mrepo',S.repo);ss.set('mtok',S.tok);loadCfg(src);screenEditor()}catch(e){$('#cmsg').innerHTML=msg(ghErr(e),'err')}}}
+function logout(){ss.del('auth');ss.del('mtok');S.tok='';S.cfg=null;screenLogin()}
+
+/* ---------- GitHub ---------- */
+async function gh(path,opt={}){const r=await fetch('https://api.github.com/repos/'+S.repo+path,{...opt,headers:{Accept:'application/vnd.github+json','Authorization':'Bearer '+S.tok,'X-GitHub-Api-Version':'2022-11-28',...(opt.headers||{})}});if(!r.ok){const e=new Error('http');e.status=r.status;throw e}return r}
+function ghErr(e){const s=e&&e.status;return s===401?'Jeton refusé : vérifie qu’il est correct et non expiré.':s===403?'Accès refusé : le jeton doit avoir la permission « Contents : Read and write » sur ce dépôt.':s===404?'Dépôt ou fichier introuvable : vérifie le nom du dépôt et que <b>index.html</b> est à la racine.':s===409||s===422?'Le site a été modifié entre-temps. Recharge cette page et recommence.':'Impossible de joindre GitHub ('+(s||'réseau')+').'}
+async function fetchSrc(){const r=await gh('/contents/index.html?ref='+encodeURIComponent(S.branch),{headers:{Accept:'application/vnd.github.raw+json'},cache:'no-store'});return r.text()}
+async function fetchSha(){const r=await gh('/contents?ref='+encodeURIComponent(S.branch),{cache:'no-store'});const l=await r.json();const f=l.find(x=>x.name==='index.html');if(!f){const e=new Error('nf');e.status=404;throw e}return f.sha}
+function b64(str){const by=new TextEncoder().encode(str);let bin='';for(let i=0;i<by.length;i+=0x8000)bin+=String.fromCharCode.apply(null,by.subarray(i,i+0x8000));return btoa(bin)}
+const CFG_RE=/(<script type="application\/json" id="cfg">)[\s\S]*?(<\/script>)/;
+function loadCfg(src){const m=src.match(/<script type="application\/json" id="cfg">([\s\S]*?)<\/script>/);let c={};try{c=JSON.parse(m?m[1]:'{}')||{}}catch(e){}
+S.pics={};const pm=src.match(/const PIC=\{([\s\S]*?)\};/);if(pm){const re=/(\d+):'(data:[^']+)'/g;let x;while(x=re.exec(pm[1]))S.pics[x[1]]=x[2]}
+c.hidden=c.hidden||{};c.boxes=c.boxes||[];c.pastries=(c.pastries&&c.pastries.length)?c.pastries:DEF.names.map((name,i)=>({id:i+1,name}));
+c.catText=typeof c.catText==='string'?c.catText:DEF.catText;c.custom=(c.custom&&c.custom.length)?c.custom:JSON.parse(JSON.stringify(DEF.custom));
+c.pay=Object.assign({paypalMe:'',cardLink:''},c.pay||{});c.contact=Object.assign({},DEF.contact,c.contact||{});S.cfg=c}
+function cleanPay(c){let m=String(c.pay.paypalMe||'').trim().replace(/^https?:\/\/(www\.)?paypal\.me\//i,'').replace(/^@/,'').replace(/[\/?#].*$/,'');c.pay.paypalMe=m;c.pay.cardLink=String(c.pay.cardLink||'').trim();if(c.pay.cardLink&&!/^https:\/\//i.test(c.pay.cardLink))throw new Error('Le lien de paiement par carte doit commencer par https://')}
+async function save(){if(S.saving)return;S.saving=true;const st=$('#st'),btn=$('#save');btn.disabled=true;st.innerHTML=msg('Enregistrement…');
+try{cleanPay(S.cfg);if(!/^\S+@\S+\.\S+$/.test(S.cfg.contact.email))throw new Error('Adresse e-mail invalide.');if(!/^https?:\/\//i.test(S.cfg.contact.insta))throw new Error('Le lien Instagram doit commencer par https://');
+const [src,sha]=[await fetchSrc(),await fetchSha()];const json=JSON.stringify(S.cfg).replace(/</g,'\\u003c');
+if(!CFG_RE.test(src))throw new Error('Le fichier index.html du dépôt n’est pas la bonne version.');
+const out=src.replace(CFG_RE,(m,a,b)=>a+json+b);
+await gh('/contents/index.html',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:'Mise à jour du site depuis la page admin',content:b64(out),sha,branch:S.branch})});
+st.innerHTML=msg('Enregistré ✔ Le site se met à jour sur GitHub : compte 1 à 2 minutes avant de voir les changements.','ok')}
+catch(e){st.innerHTML=msg(e.status?ghErr(e):esc(e.message||'Échec de l’enregistrement.'),'err')}
+S.saving=false;btn.disabled=false}
+function shrink(file){return new Promise((ok,ko)=>{const r=new FileReader();r.onerror=ko;r.onload=()=>{const im=new Image();im.onerror=ko;im.onload=()=>{const k=Math.min(1,900/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.82))};im.src=r.result};r.readAsDataURL(file)})}
+
+/* ---------- Écran 4 : éditeur ---------- */
+function screenEditor(){const c=S.cfg,st=$('#st')?$('#st').innerHTML:'';
+const pimg=p=>p.img!==undefined?p.img:(S.pics[p.id]||'');
+app.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center"><h1>Modifier le site</h1><button class="sm" data-a="logout">Se déconnecter</button></div>
+<p><small>Dépôt : ${esc(S.repo)}. Les changements sont visibles par tes clients après « Enregistrer et publier ».</small></p>
+
+<h2>Pages à afficher</h2><div class="card">${SECS.map(([k,l])=>`<label class="ck"><input type="checkbox" data-h="${k}" ${c.hidden[k]?'':'checked'}> ${l}</label>`).join('')}</div>
+
+<h2>Collections mensuelles</h2>${c.boxes.map((b,i)=>`<div class="card ${b.h?'hid':''}">${b.h?'<div class="tag">Masquée (invisible pour les clients)</div>':''}
+${b.e?`<img class="thumb sq" src="${b.e}" alt="">`:''}<div><label class="sm" style="display:inline-block;cursor:pointer;margin:.4rem 0">📷 ${b.e?'Changer la photo':'Ajouter une photo'}<input type="file" accept="image/*" data-img="boxes.${i}.e" hidden></label></div>
+<label>Nom</label><input data-k="boxes.${i}.name" value="${esc(b.name)}"><label>Prix (€)</label><input type="number" min="0" data-k="boxes.${i}.price" data-t="n" value="${Number(b.price)||0}">
+<label>Description</label><textarea data-k="boxes.${i}.d">${esc(b.d)}</textarea><label>Points forts (un par ligne)</label><textarea data-k="boxes.${i}.f" data-t="l">${esc((b.f||[]).join('\n'))}</textarea>
+<p><button class="sm" data-a="hbox" data-i="${i}">${b.h?'Afficher':'Masquer'}</button><button class="sm red" data-a="dbox" data-i="${i}">Supprimer</button></p></div>`).join('')}
+<button class="sm" data-a="abox" ${c.boxes.length>=4?'disabled':''}>+ Ajouter une boîte</button>
+
+<h2>Boîte custom</h2>${c.custom.map((b,i)=>`<div class="card"><label>Nom</label><input data-k="custom.${i}.name" value="${esc(b.name)}"><label>Prix (€)</label><input type="number" min="0" data-k="custom.${i}.price" data-t="n" value="${Number(b.price)||0}"><label>Description</label><textarea data-k="custom.${i}.d">${esc(b.d)}</textarea><label>Points forts (un par ligne)</label><textarea data-k="custom.${i}.f" data-t="l">${esc((b.f||[]).join('\n'))}</textarea></div>`).join('')}
+<small>Le prix de la première boîte s’applique à 20 pâtisseries, celui de la seconde de 21 à 30.</small>
+
+<h2>Notre catalogue</h2><div class="card"><label>Texte sous le catalogue</label><textarea data-k="catText" style="min-height:8rem">${esc(c.catText)}</textarea></div>
+${c.pastries.map((p,i)=>`<div class="card row ${p.h?'hid':''}"><div style="width:84px;flex:none">${pimg(p)?`<img class="thumb" src="${pimg(p)}" alt="">`:'<div class="thumb"></div>'}<label class="sm" style="display:block;text-align:center;margin:.4rem 0 0;cursor:pointer">📷<input type="file" accept="image/*" data-img="pastries.${i}.img" hidden></label></div>
+<div style="flex:1;min-width:0">${p.h?'<div class="tag">Masquée (invisible pour les clients)</div>':''}<label style="margin-top:0">Nom</label><input data-k="pastries.${i}.name" value="${esc(p.name)}"><label>Description (facultatif)</label><input data-k="pastries.${i}.d" value="${esc(p.d||'')}">
+<p><button class="sm" data-a="hp" data-i="${i}">${p.h?'Afficher':'Masquer'}</button><button class="sm red" data-a="dp" data-i="${i}">Supprimer</button></p></div></div>`).join('')}
+<button class="sm" data-a="ap" ${c.pastries.length>=30?'disabled':''}>+ Ajouter une pâtisserie</button>
+
+<h2>Paiement</h2><div class="card"><label>PayPal.me (ex. mosaicpatisserie ou paypal.me/mosaicpatisserie)</label><input data-k="pay.paypalMe" value="${esc(c.pay.paypalMe)}"><label>Lien de paiement par carte (https://…)</label><input data-k="pay.cardLink" value="${esc(c.pay.cardLink)}"><p><small>Laisse un champ vide pour désactiver le bouton correspondant. N’écris jamais ici de numéro de carte ni d’IBAN.</small></p></div>
+
+<h2>Contact</h2><div class="card"><label>Adresse e-mail</label><input data-k="contact.email" value="${esc(c.contact.email)}"><label>Téléphone</label><input data-k="contact.phone" value="${esc(c.contact.phone)}"><label>Lien Instagram</label><input data-k="contact.insta" value="${esc(c.contact.insta)}"></div>
+
+<h2>Sécurité</h2><div class="card"><p><small>Pour changer ton identifiant ou ton mot de passe, génère un nouvel accès puis remplace la ligne <code>const ADMIN=…</code> dans admin.html.</small></p><button class="sm" data-a="setup">Changer mon identifiant / mot de passe</button></div>
+<div class="bar"><div id="st" style="flex:1">${st}</div><button class="btn" id="save">Enregistrer et publier</button></div>`;
+$('#save').onclick=save}
+
+document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t||!S.cfg&&t.dataset.a!=='setup')return;const c=S.cfg,i=+t.dataset.i,a=t.dataset.a;
+if(a==='logout')return logout();if(a==='setup')return screenSetup(msg('Tu es connecté : tu peux créer un nouvel accès.'));
+if(a==='abox'&&c.boxes.length<4)c.boxes.push({id:'m-'+Date.now(),name:'Nouvelle boîte',price:30,d:'Décris ta boîte ici.',f:['Point fort 1','Point fort 2'],e:''});
+else if(a==='hbox')c.boxes[i].h=!c.boxes[i].h;
+else if(a==='dbox'){if(confirm('Supprimer cette boîte ?'))c.boxes.splice(i,1);else return}
+else if(a==='ap'&&c.pastries.length<30)c.pastries.push({id:'p-'+Date.now(),name:'Nouvelle pâtisserie',d:'',img:''});
+else if(a==='hp')c.pastries[i].h=!c.pastries[i].h;
+else if(a==='dp'){if(confirm('Supprimer cette pâtisserie ?'))c.pastries.splice(i,1);else return}
+screenEditor()});
+document.addEventListener('input',e=>{const k=e.target.dataset&&e.target.dataset.k;if(!k||!S.cfg)return;const t=e.target.dataset.t,v=e.target.value;set(S.cfg,k,t==='n'?Number(v)||0:t==='l'?v.split('\n').map(x=>x.trim()).filter(Boolean):v)});
+document.addEventListener('change',async e=>{const t=e.target;if(!S.cfg)return;
+if(t.dataset&&t.dataset.h){S.cfg.hidden[t.dataset.h]=!t.checked}
+else if(t.dataset&&t.dataset.img&&t.files[0]){try{set(S.cfg,t.dataset.img,await shrink(t.files[0]));screenEditor()}catch(x){$('#st').innerHTML=msg('Photo illisible, essaie un autre fichier.','err')}}});
+
+/* ---------- Démarrage ---------- */
+if(!ADMIN.hash)screenSetup(msg('Première utilisation : crée ton identifiant et ton mot de passe.'));
+else if(ss.get('auth')==='1')screenConnect();
+else screenLogin();
+</script>
+</body>
+</html>
